@@ -25,6 +25,9 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -64,29 +67,23 @@ import androidx.compose.ui.unit.sp
 import com.adb.adbwirelesshelper.domain.model.DeviceInfo
 import com.adb.adbwirelesshelper.domain.model.DeviceState
 import com.adb.adbwirelesshelper.ui.components.ConnectionState
-import com.adb.adbwirelesshelper.ui.components.CpuRing
-import com.adb.adbwirelesshelper.ui.components.KeyValueGrid
-import com.adb.adbwirelesshelper.ui.components.MemoryBar
 import com.adb.adbwirelesshelper.ui.components.QuickChip
 import com.adb.adbwirelesshelper.ui.components.SectionCard
 import com.adb.adbwirelesshelper.ui.components.StatusStrip
-import com.adb.adbwirelesshelper.ui.components.TopProcessRow
 import com.adb.adbwirelesshelper.ui.components.WavyProgressIndicator
 import com.adb.adbwirelesshelper.ui.components.formatKb
 import com.adb.adbwirelesshelper.ui.components.orUnknown
 import com.adb.adbwirelesshelper.ui.theme.AppIcon
 import com.adb.adbwirelesshelper.ui.theme.Motion
 import com.adb.adbwirelesshelper.ui.theme.Radius
+import com.adb.adbwirelesshelper.ui.theme.ShapeLg
 import com.adb.adbwirelesshelper.ui.theme.Shape2xl
 
 // ---------------------------------------------------------------- 文案常量
 
 private const val TXT_BACK = "返回"
 private const val TXT_REFRESH = "刷新"
-private const val TXT_SEC_BASIC = "基础信息"
 private const val TXT_SEC_RESOURCE = "实时资源"
-private const val TXT_SEC_DISPLAY = "展示与能耗"
-private const val TXT_SEC_QUICK = "快捷命令"
 private const val TXT_LABEL_SERIAL = "序列号"
 private const val TXT_LABEL_MANUFACTURER = "制造商"
 private const val TXT_LABEL_MODEL = "型号"
@@ -147,7 +144,7 @@ private val QUICK_COMMANDS: List<Pair<String, Boolean>> = listOf(
 /**
  * 设备详情 / 状态面板（对应原型图 ③）。
  *
- * 四张卡：基础信息 / 实时资源 / 展示与能耗 / 快捷命令；
+ * 设备状态卡合并实时资源、基础信息和展示/能耗数据；
  * 底部操作栏**两层**（规格 §4.2.1 区块 7）：
  *   第一层 = 开始投屏（独占整行），第二层 = 文件管理 / 命令行 / 断开。
  *
@@ -205,12 +202,16 @@ fun DeviceDetailScreen(
     LaunchedEffect(message) {
         val text = message
         if (!text.isNullOrBlank()) {
-            snackbarHostState.showSnackbar(text)
             vm.consumeMessage()
+            if (text == "已断开 $serial") {
+                onBack()
+            } else {
+                snackbarHostState.showSnackbar(text)
+            }
         }
     }
 
-    val title: String = info?.model
+    val deviceTitle: String = info?.model?.takeIf { it.isNotBlank() }
         ?: device?.model?.takeIf { it.isNotBlank() }
         ?: serial
 
@@ -219,11 +220,12 @@ fun DeviceDetailScreen(
         topBar = {
             FlexibleDetailTopAppBar(
                 collapseFraction = collapseFraction,
-                title = title,
+                title = "设备",
                 subtitle = serial,
                 refreshing = refreshing,
                 onBack = onBack,
                 onRefresh = { vm.refresh() },
+                onDisconnect = { showDisconnectConfirm = true },
             )
         },
     ) { padding ->
@@ -244,47 +246,30 @@ fun DeviceDetailScreen(
                 item { Spacer(modifier = Modifier.height(2.dp)) }
 
                 item {
-                    SectionCard(title = TXT_SEC_BASIC) {
-                        if (info == null) {
-                            Text(
-                                text = TXT_NOT_COLLECTED,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        } else {
-                            KeyValueGrid(items = basicItems(info))
-                        }
+                    DeviceHeroCard(
+                        title = deviceTitle,
+                        serial = serial,
+                        onMirror = { onMirror(serial) },
+                    )
+                }
+
+                item {
+                    SectionCard(title = "快捷操作") {
+                        QuickActions(
+                            onFiles = { onFiles(serial) },
+                            onConsole = { onConsole(serial) },
+                        )
                     }
                 }
 
                 item {
-                    SectionCard(title = TXT_SEC_RESOURCE) {
+                    SectionCard(title = "设备状态") {
                         ResourceSection(info = info)
-                    }
-                }
-
-                item {
-                    SectionCard(title = TXT_SEC_DISPLAY) {
-                        KeyValueGrid(items = displayItems(info))
-                    }
-                }
-
-                item {
-                    SectionCard(title = TXT_SEC_QUICK) {
-                        QuickCommands(onConsole = { onConsole(serial) })
                     }
                 }
 
                 item { Spacer(modifier = Modifier.height(8.dp)) }
             }
-
-            // 底部行动栏（★ 两层 Button Group + Split Button）
-            DetailActionBar(
-                onFiles = { onFiles(serial) },
-                onConsole = { onConsole(serial) },
-                onMirror = { onMirror(serial) },
-                onDisconnect = { showDisconnectConfirm = true },
-            )
         }
     }
 
@@ -315,6 +300,71 @@ fun DeviceDetailScreen(
 // ---------------------------------------------------------------- 卡片内容
 
 @Composable
+private fun DeviceHeroCard(
+    title: String,
+    serial: String,
+    onMirror: () -> Unit,
+) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+        shape = Shape2xl,
+        color = MaterialTheme.colorScheme.surface,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Surface(
+                shape = Shape2xl,
+                color = MaterialTheme.colorScheme.primaryContainer,
+                modifier = Modifier.size(76.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Text(
+                        text = title.firstOrNull()?.uppercase() ?: "D",
+                        style = MaterialTheme.typography.headlineLarge,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+            Text(
+                text = title,
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = serial,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(modifier = Modifier.height(14.dp))
+            Button(
+                onClick = onMirror,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp),
+                shape = ShapeLg,
+            ) {
+                Icon(AppIcon.Play, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(TXT_MIRROR, fontWeight = FontWeight.SemiBold)
+            }
+        }
+    }
+}
+
+@Composable
 private fun ResourceSection(info: DeviceInfo?) {
     if (info == null) {
         Text(
@@ -324,42 +374,31 @@ private fun ResourceSection(info: DeviceInfo?) {
         )
         return
     }
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        CpuRing(
-            percent = info.cpuUsagePercent,
-            label = orUnknown(info.cpuName),
-        )
-        Spacer(modifier = Modifier.width(14.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = "$TXT_LABEL_CPU · ${info.cpuCores?.let { "$it 核" } ?: "核数未知"}",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Spacer(modifier = Modifier.height(4.dp))
-            MemoryBar(
-                usedKb = info.memTotalKb?.let { total ->
-                    total - (info.memAvailableKb ?: 0L)
-                },
-                totalKb = info.memTotalKb,
-            )
-            if (info.memUsedPercent != null) {
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = "已用 ${info.memUsedPercent?.toInt() ?: 0}% · 可用 ${formatKb(info.memAvailableKb)}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
+    val resolution = if (info.screenW != null && info.screenH != null) {
+        val dpi = info.densityDpi?.let { " @ ${it}dpi" } ?: ""
+        "${info.screenW} × ${info.screenH}$dpi"
+    } else "未知"
+    val memory = if (info.memTotalKb != null && info.memAvailableKb != null) {
+        "${formatKb((info.memTotalKb - info.memAvailableKb).coerceAtLeast(0L))} / ${formatKb(info.memTotalKb)}"
+    } else {
+        info.memUsedPercent?.let { "${it.toInt()}%" } ?: "未知"
     }
+    val cpu = info.cpuUsagePercent?.let { "${it.toInt()}%" } ?: "未知"
+    val battery = info.batteryLevel?.let { "$it%" } ?: "未知"
+    val summaryItems = listOf(
+        "CPU 占用" to cpu,
+        "内存占用" to memory,
+        TXT_LABEL_BATTERY to battery,
+        TXT_LABEL_RESOLUTION to resolution,
+    )
+    val deviceItems = basicItems(info)
+        .filterNot { (label, _) -> label == TXT_LABEL_SERIAL || label == TXT_LABEL_MODEL }
+        .map { (label, value) ->
+            (if (label == TXT_LABEL_CPU) "CPU 型号" else label) to value
+        }
+    val otherItems = displayItems(info)
+        .filterNot { (label, _) -> label == TXT_LABEL_RESOLUTION || label == TXT_LABEL_BATTERY }
+    MetricGrid(summaryItems + deviceItems + otherItems)
 
     if (info.topProcesses.isNotEmpty()) {
         Spacer(modifier = Modifier.height(10.dp))
@@ -370,8 +409,126 @@ private fun ResourceSection(info: DeviceInfo?) {
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Spacer(modifier = Modifier.height(4.dp))
-        for (proc in info.topProcesses.take(5)) {
-            TopProcessRow(proc = proc)
+        MetricGrid(
+            info.topProcesses.take(5).map { proc ->
+                proc.name to formatKb(proc.pssKb)
+            },
+        )
+    }
+}
+
+@Composable
+private fun MetricGrid(items: List<Pair<String, String>>) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        items.chunked(2).forEach { rowItems ->
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                rowItems.forEach { (label, value) ->
+                    MetricTile(label, value, Modifier.weight(1f))
+                }
+                if (rowItems.size == 1) {
+                    Spacer(modifier = Modifier.weight(1f))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MetricTile(label: String, value: String, modifier: Modifier = Modifier) {
+    Surface(
+        modifier = modifier,
+        shape = ShapeLg,
+        color = MaterialTheme.colorScheme.surfaceVariant,
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = value,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+private fun QuickActions(
+    onFiles: () -> Unit,
+    onConsole: () -> Unit,
+) {
+    Column {
+        QuickActionRow("⌘", TXT_CONSOLE, "运行 Shell", onConsole)
+        androidx.compose.material3.HorizontalDivider(
+            modifier = Modifier.padding(start = 48.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant,
+        )
+        QuickActionRow("▤", TXT_FILES, "浏览文件", onFiles)
+    }
+}
+
+@Composable
+private fun QuickActionRow(
+    icon: String,
+    title: String,
+    description: String,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(60.dp)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = icon,
+            modifier = Modifier.width(40.dp),
+            color = MaterialTheme.colorScheme.primary,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+        }
+        Text(
+            description,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(modifier = Modifier.width(6.dp))
+        Icon(
+            AppIcon.ChevronRight,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.outline,
+            modifier = Modifier.size(18.dp),
+        )
+    }
+}
+
+@Composable
+private fun DisconnectMenu(onDisconnect: () -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { expanded = true }) {
+            Icon(AppIcon.MoreVert, contentDescription = "更多操作")
+        }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            DropdownMenuItem(
+                text = { Text(TXT_DISCONNECT, color = MaterialTheme.colorScheme.error) },
+                onClick = {
+                    expanded = false
+                    onDisconnect()
+                },
+            )
         }
     }
 }
@@ -517,6 +674,7 @@ private fun FlexibleDetailTopAppBar(
     refreshing: Boolean,
     onBack: () -> Unit,
     onRefresh: () -> Unit,
+    onDisconnect: () -> Unit,
 ) {
     val f: Float = collapseFraction.coerceIn(0f, 1f)
     // ★ spring 是欠阻尼的（dampingRatio 0.8）：目标值从 12dp 回到 0dp 时会**下冲到负值**。
@@ -605,6 +763,7 @@ private fun FlexibleDetailTopAppBar(
                     Icon(AppIcon.Refresh, contentDescription = TXT_REFRESH)
                 }
             }
+            DisconnectMenu(onDisconnect = onDisconnect)
         }
     }
 }

@@ -144,10 +144,8 @@ class DeviceDetailViewModel(
     fun disconnect() {
         val serial = boundSerial ?: return
         viewModelScope.launch {
-            val result: Result<*> = runCatching { repo.disconnect(serial) }
-                .getOrElse { Result.failure(it) }
+            val result: Result<String> = runCatching { repo.disconnect(serial).getOrThrow() }
             if (result.isSuccess) {
-                runCatching { repo.refresh() }
                 _message.value = "已断开 $serial"
             } else {
                 _message.value = "断开失败：${result.exceptionOrNull()?.message ?: "未知错误"}"

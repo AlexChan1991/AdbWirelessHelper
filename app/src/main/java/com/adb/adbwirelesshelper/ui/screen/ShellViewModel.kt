@@ -74,7 +74,7 @@ class ShellViewModel(
      */
     val presets: List<Preset> = listOf(
         // ---- 模拟操作（注入输入事件，直接改设备状态） ----
-        Preset("点亮屏幕", "input keyevent 26"),
+        Preset("点亮屏幕", "input keyevent 224"),
         Preset("上滑", "input swipe 300 1000 300 300"),
         Preset("输入文本", "input text xxxx"),
         // ---- 只读查询 ----

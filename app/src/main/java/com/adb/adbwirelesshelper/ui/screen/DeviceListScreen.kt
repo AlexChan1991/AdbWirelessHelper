@@ -623,8 +623,8 @@ private fun AddDeviceFab(
         modifier = Modifier.padding(bottom = 16.dp),
         expanded = expanded,
         shape = RoundedCornerShape(corner),
-        containerColor = MaterialTheme.colorScheme.primaryContainer,
-        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+        containerColor = MaterialTheme.colorScheme.primary,
+        contentColor = MaterialTheme.colorScheme.onPrimary,
         interactionSource = interactionSource,
     )
 }

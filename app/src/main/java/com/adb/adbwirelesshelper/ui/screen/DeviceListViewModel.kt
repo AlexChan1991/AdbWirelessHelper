@@ -260,9 +260,9 @@ class DeviceListViewModel(
         viewModelScope.launch {
             _uiState.update { it.copy(connectingHost = host, error = null) }
 
-            // ① 已经在 adb devices 列表里（含 offline / unauthorized）→ 直接进详情页
+            // ① 已经在线的设备直接进详情；offline 条目继续直连，避免打开离线详情页。
             val currentSerial: String? = findSerialByHost(host)
-            if (currentSerial != null) {
+            if (currentSerial != null && repo.get(currentSerial)?.state == DeviceState.DEVICE) {
                 _uiState.update {
                     it.copy(
                         connectingHost = null,
@@ -272,17 +272,21 @@ class DeviceListViewModel(
                 }
                 return@launch
             }
-            runCatching { repo.refresh() }
-            val refreshedSerial: String? = findSerialByHost(host)
-            if (refreshedSerial != null) {
-                _uiState.update {
-                    it.copy(
-                        connectingHost = null,
-                        message = TXT_CONNECT_OK,
-                        navigateTo = refreshedSerial,
-                    )
+            // 只有没有连接端口时才单独刷新列表确认现有连接；有端口就直接 adb connect，
+            // 成功后的列表刷新由 repo.connect 完成，避免 Mesh/VPN 链路上多等一次 adb 往返。
+            if (connectPort == null) {
+                runCatching { repo.refresh() }
+                val refreshedSerial: String? = findSerialByHost(host)
+                if (refreshedSerial != null && repo.get(refreshedSerial)?.state == DeviceState.DEVICE) {
+                    _uiState.update {
+                        it.copy(
+                            connectingHost = null,
+                            message = TXT_CONNECT_OK,
+                            navigateTo = refreshedSerial,
+                        )
+                    }
+                    return@launch
                 }
-                return@launch
             }
 
             // ② 有连接端口 → 直接 `adb connect`（已配对设备应当 ≤2 秒完成，需求 B3）。
@@ -442,13 +446,8 @@ class DeviceListViewModel(
                 navigateTo(serial)
                 return@launch
             }
-            runCatching { repo.refresh() }
-            if (repo.get(serial)?.state == DeviceState.DEVICE) {
-                navigateTo(serial)
-                return@launch
-            }
-
-            // offline / unauthorized：这条 serial 本身带着 host:port，可以直接重连
+            // offline / unauthorized：这条 serial 本身带着 host:port，直接重连；
+            // 成功后 repo.connectSerial 会刷新列表，不再提前多跑一次 adb devices。
             val result: Result<*> = runCatching { repo.connectSerial(serial) }
                 .getOrElse { Result.failure(it) }
             if (result.isSuccess) {
@@ -482,15 +481,17 @@ class DeviceListViewModel(
 
             // ① 已在 adb devices 列表里 → 直接进详情
             val cached: String? = repo.get(entry.serial)?.serial ?: repo.serialForHost(entry.host)
-            if (cached != null) {
+            if (cached != null && repo.get(cached)?.state == DeviceState.DEVICE) {
                 navigateTo(cached)
                 return@launch
             }
-            runCatching { repo.refresh() }
-            val refreshed: String? = repo.get(entry.serial)?.serial ?: repo.serialForHost(entry.host)
-            if (refreshed != null) {
-                navigateTo(refreshed)
-                return@launch
+            if (!entry.isWireless) {
+                runCatching { repo.refresh() }
+                val refreshed: String? = repo.get(entry.serial)?.serial ?: repo.serialForHost(entry.host)
+                if (refreshed != null) {
+                    navigateTo(refreshed)
+                    return@launch
+                }
             }
 
             // ② 有端口 → 直连（被控端重启后端口变了会失败，落到 ③）

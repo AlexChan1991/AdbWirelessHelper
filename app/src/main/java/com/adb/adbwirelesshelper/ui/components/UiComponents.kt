@@ -270,7 +270,7 @@ fun SectionCard(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 5.dp),
-        // M3 Expressive：分组卡统一 20dp，容器取 surfaceContainerHigh（层次：页面→分组→条目→嵌块）
+        // 扁平分组卡：使用纯色 surface，靠留白和细分隔建立层次。
         shape = ShapeXl,
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -283,8 +283,8 @@ fun SectionCard(
         ) {
             Text(
                 text = title,
-                // 规格 §1.4：分组卡标题 = headlineSmall 24/32/700
-                style = MaterialTheme.typography.headlineSmall,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurface,
             )
             Spacer(modifier = Modifier.height(8.dp))

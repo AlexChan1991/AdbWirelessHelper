@@ -11,6 +11,9 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -25,11 +28,14 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -37,6 +43,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -57,6 +64,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -86,15 +94,12 @@ private const val TEXT_RETRY: String = "重试"
 private const val TEXT_STAT_FPS: String = "fps"
 private const val TEXT_STAT_LATENCY: String = "延迟"
 private const val TEXT_STAT_DROPPED: String = "丢帧"
-private const val TEXT_ACTION_HOME: String = "主页"
-private const val TEXT_ACTION_BACK: String = "返回"
-private const val TEXT_ACTION_RECENT: String = "最近任务"
 private const val TEXT_ACTION_VOLUME_UP: String = "音量+"
 private const val TEXT_ACTION_VOLUME_DOWN: String = "音量-"
 private const val TEXT_ACTION_POWER: String = "电源"
 private const val TEXT_ACTION_ROTATE: String = "旋转"
 private const val TEXT_ACTION_FULLSCREEN: String = "全屏"
-private const val TEXT_ACTION_EXIT: String = "退出"
+private const val TEXT_ACTION_COLLAPSE: String = "收缩全屏"
 /** 方向策略按钮上的短标签：跟随被控端 / 锁竖屏 / 锁横屏 */
 private const val TEXT_ORIENT_FOLLOW: String = "跟随"
 private const val TEXT_ORIENT_PORTRAIT: String = "竖屏"
@@ -116,9 +121,6 @@ private const val AUDIO_BADGE_TOP_WITH_STATS_DP: Int = 92
 /** 顶部工具条里每个图标按钮的方框边长（dp）。 */
 private const val TOOLBAR_ICON_BOX_DP: Int = 40
 
-/** 底部导航键的方框边长（dp）：比工具条略大，方便拇指点。 */
-private const val NAV_KEY_SIZE_DP: Int = 48
-
 /** 图标本体占方框的比例：0.5 即 24dp 方框配 12dp 图标。 */
 private const val TOOLBAR_ICON_RATIO: Float = 0.5f
 
@@ -137,12 +139,9 @@ private const val FIRST_FRAME_SCALE_START: Float = 0.9f
 /**
  * 投屏控制页（对应原型图 ④）。
  *
- * 结构：
- * - 全屏 `AndroidView(TextureView)` 承载解码画面，并通过 SurfaceTextureListener 把 Surface 交给 ViewModel；
- * - 顶部悬浮工具条：**固定显示，不自动隐藏**（音量／电源／旋转／方向／全屏／退出）；
- * - 底部悬浮导航条：安卓三键（返回 / 主页 / 最近任务），同样固定显示；
- * - 左上角半透明统计叠层：fps / 码率 / 延迟 / 丢帧；
- * - 返回键两段式：先退全屏，再二次确认退出。
+ * 常规布局包含标题栏、圆角镜像画面、操作按钮、镜像控制区和实时统计。
+ * 全屏只保留收缩按钮，并给镜像画面留出黑色边框，避免误触到被控设备边缘区域。
+ * 返回键两段式：先退出全屏，再二次确认退出。
  *
  * @param vm     由 AppViewModelFactory 注入的投屏 ViewModel
  * @param serial 目标设备序列号
@@ -194,8 +193,9 @@ fun MirrorScreen(
         label = "firstFrameAlpha"
     )
 
-    var fullscreen: Boolean by remember { mutableStateOf(true) }
+    var fullscreen: Boolean by remember { mutableStateOf(false) }
     var exitConfirming: Boolean by remember { mutableStateOf(false) }
+    var inputText: String by remember { mutableStateOf("") }
 
     // 方向跟随：把控制端窗口方向对齐到被控端画面方向（「按被控设备尺寸改变控制端方向」）。
     // 前提是 AndroidManifest 里给 MainActivity 声明了 configChanges —— 否则每次转向都会重建
@@ -242,11 +242,65 @@ fun MirrorScreen(
         onExit()
     }
 
-    BoxWithConstraints(
+    fun swipeUp() {
+        val width = remoteSize.width
+        val height = remoteSize.height
+        if (!remoteSize.isValid) return
+        val x = width * 0.5f
+        val startY = height * 0.85f
+        val endY = height * 0.25f
+        val pointerId = 7L
+        vm.onTouch(RawTouch(TouchKind.DOWN, x, startY, width, height, pointerId))
+        vm.onTouch(RawTouch(TouchKind.MOVE, x, height * 0.65f, width, height, pointerId))
+        vm.onTouch(RawTouch(TouchKind.MOVE, x, height * 0.45f, width, height, pointerId))
+        vm.onTouch(RawTouch(TouchKind.MOVE, x, endY, width, height, pointerId))
+        vm.onTouch(RawTouch(TouchKind.UP, x, endY, width, height, pointerId))
+    }
+
+    fun sendText() {
+        val text = inputText
+        if (text.isBlank()) return
+        vm.injectText(text)
+        inputText = ""
+    }
+
+    val streaming: MirrorState.Streaming? = state as? MirrorState.Streaming
+    val audioActive: Boolean = streaming?.audioActive == true
+    val audioNote: String = streaming?.audioNote.orEmpty()
+
+    Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black)
+            .background(if (fullscreen) Color.Black else MaterialTheme.colorScheme.background)
     ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .then(if (fullscreen) Modifier else Modifier.windowInsetsPadding(WindowInsets.statusBars))
+                .then(if (fullscreen) Modifier else Modifier.windowInsetsPadding(WindowInsets.navigationBars))
+        ) {
+            if (!fullscreen) {
+                MirrorHeader(
+                    onBack = { exitConfirming = true },
+                    onExit = { exitConfirming = true },
+                )
+            }
+
+            BoxWithConstraints(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .then(
+                        if (fullscreen) {
+                            Modifier.padding(start = 12.dp, end = 12.dp, top = 48.dp, bottom = 12.dp)
+                        } else {
+                            Modifier.padding(12.dp)
+                        }
+                    )
+                    .clip(if (fullscreen) RoundedCornerShape(0.dp) else Shape2xl)
+                    .background(Color.Black, if (fullscreen) RoundedCornerShape(0.dp) else Shape2xl),
+                contentAlignment = Alignment.Center,
+            ) {
         // ---- 等比适配（letterbox / pillarbox）----
         // 画面完整可见且不拉伸变形，多出来的部分留黑边。
         // 这一步同时决定了触控坐标系：pointerInput 就挂在「等于画面本身」的这块区域上，
@@ -448,57 +502,21 @@ fun MirrorScreen(
                 }
         )
 
-        // ---- 左上角统计叠层（可随工具条一起隐藏） ----
-        val streaming: MirrorState.Streaming? = state as? MirrorState.Streaming
-        // 智能转型不会穿过 `if` 之外，这里先取出纯值，避免在 lambda / 后续分支里失效
-        val audioActive: Boolean = streaming?.audioActive == true
-        val audioNote: String = streaming?.audioNote.orEmpty()
-        if (fullscreen && streaming != null) {
-            StatsOverlay(
-                fps = streaming.fps,
-                kbps = streaming.kbps,
-                latencyMs = streaming.latencyMs,
-                dropped = streaming.dropped,
-                audioLabel = if (audioActive || audioNote.isNotBlank()) {
-                    audioStatLabel(active = audioActive)
-                } else {
-                    null
-                }
+        if (fullscreen) {
+            MirrorToolbar(
+                fullscreen = true,
+                orientationLabel = orientationLabel(orientationMode),
+                onOrientation = { vm.cycleOrientationMode() },
+                onVolumeUp = { vm.injectKeyTap(ControlProtocol.KEYCODE_VOLUME_UP) },
+                onVolumeDown = { vm.injectKeyTap(ControlProtocol.KEYCODE_VOLUME_DOWN) },
+                onPower = { vm.toggleDisplayPower() },
+                onRotate = { vm.rotateDevice() },
+                onFullscreen = {
+                    fullscreen = false
+                    setFullscreen(activity, false)
+                },
             )
         }
-
-        // ---- 音频状态徽标：本功能唯一的可诊断出口 ----
-        // 未开音频 / 无任何提示时**完全不渲染**，保证 audioEnabled=false 时界面与改动前一致。
-        // note 是给用户排查用的原文，这里原样展示，不改写、不截半句（仅限 2 行 + 省略号）。
-        if (audioActive || audioNote.isNotBlank()) {
-            AudioBadge(
-                active = audioActive,
-                note = audioNote,
-                topPadding = if (fullscreen) AUDIO_BADGE_TOP_WITH_STATS_DP else AUDIO_BADGE_TOP_DP
-            )
-        }
-
-        // ---- 顶部悬浮工具条（固定显示） ----
-        MirrorToolbar(
-            orientationLabel = orientationLabel(orientationMode),
-            onOrientation = { vm.cycleOrientationMode() },
-            onVolumeUp = { vm.injectKeyTap(ControlProtocol.KEYCODE_VOLUME_UP) },
-            onVolumeDown = { vm.injectKeyTap(ControlProtocol.KEYCODE_VOLUME_DOWN) },
-            onPower = { vm.toggleDisplayPower() },
-            onRotate = { vm.rotateDevice() },
-            onFullscreen = {
-                fullscreen = !fullscreen
-                setFullscreen(activity, fullscreen)
-            },
-            onExit = { exitConfirming = true }
-        )
-
-        // ---- 底部安卓三键导航条（固定显示） ----
-        MirrorNavBar(
-            onBack = { vm.injectKeyTap(ControlProtocol.KEYCODE_BACK) },
-            onHome = { vm.injectKeyTap(ControlProtocol.KEYCODE_HOME) },
-            onRecents = { vm.injectKeyTap(ControlProtocol.KEYCODE_APP_SWITCH) }
-        )
 
         // ---- 状态提示层 ----
         when (state) {
@@ -529,6 +547,40 @@ fun MirrorScreen(
             )
         }
 
+        }
+
+        if (!fullscreen) {
+            MirrorToolbar(
+                fullscreen = false,
+                orientationLabel = orientationLabel(orientationMode),
+                onOrientation = { vm.cycleOrientationMode() },
+                onVolumeUp = { vm.injectKeyTap(ControlProtocol.KEYCODE_VOLUME_UP) },
+                onVolumeDown = { vm.injectKeyTap(ControlProtocol.KEYCODE_VOLUME_DOWN) },
+                onPower = { vm.toggleDisplayPower() },
+                onRotate = { vm.rotateDevice() },
+                onFullscreen = {
+                    fullscreen = true
+                    setFullscreen(activity, true)
+                },
+            )
+            MirrorCommandBar(
+                fullscreen = false,
+                inputText = inputText,
+                onTextChange = { inputText = it },
+                onWake = { vm.wakeDisplay() },
+                onSwipe = ::swipeUp,
+                onSend = ::sendText,
+            )
+            streaming?.let { stats ->
+                StatsSummary(
+                    streaming = stats,
+                    audioActive = audioActive,
+                    audioNote = audioNote,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                )
+            }
+        }
+
         if (exitConfirming) {
             AlertDialog(
                 onDismissRequest = { exitConfirming = false },
@@ -546,6 +598,7 @@ fun MirrorScreen(
                 }
             )
         }
+        }
     }
 
     DisposableEffect(fullscreen) {
@@ -555,13 +608,39 @@ fun MirrorScreen(
 }
 
 /**
- * 顶部悬浮工具条（**固定显示，不自动隐藏**）。
+ * 镜像操作栏：常规模式展示控制项，全屏模式只保留收缩按钮。
  *
- * 只放「控制端自身」的开关：音量 / 电源 / 旋转 / 方向策略 / 全屏 / 退出。
- * 安卓三键（返回 / 主页 / 最近任务）已移到 [MirrorNavBar]，不再占据顶部空间。
+ * 只放「控制端自身」的开关：音量 / 电源 / 旋转 / 方向策略 / 全屏。
+ * 点亮、上滑和文本注入位于画面下方的 [MirrorCommandBar]。
  */
 @Composable
+private fun MirrorHeader(onBack: () -> Unit, onExit: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(56.dp)
+            .padding(horizontal = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        TextButton(onClick = onBack) {
+            Icon(AppIcon.Back, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(modifier = Modifier.width(2.dp))
+            Text("返回")
+        }
+        Text(
+            text = "屏幕镜像",
+            modifier = Modifier.weight(1f),
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+        )
+        TextButton(onClick = onExit) { Text("结束") }
+    }
+}
+
+@Composable
 private fun MirrorToolbar(
+    fullscreen: Boolean,
     orientationLabel: String,
     onOrientation: () -> Unit,
     onVolumeUp: () -> Unit,
@@ -569,151 +648,169 @@ private fun MirrorToolbar(
     onPower: () -> Unit,
     onRotate: () -> Unit,
     onFullscreen: () -> Unit,
-    onExit: () -> Unit
 ) {
-    // 同 MirrorNavBar：撑满全高，让 Alignment.TopCenter 真正生效，
-    // 而不是偷偷依赖父容器 BoxWithConstraints 的默认 TopStart。
-    //
-    // ★ windowInsetsPadding(statusBars) 是**必须的**：本工程 targetSdk = 35，
-    //   而 Android 15（API 35）起对 targetSdk ≥ 35 的应用**强制 edge-to-edge**，
-    //   内容会一直绘制到系统栏底下。不避让的话工具条会被状态栏盖住半截，
-    //   表现为「用户看着按钮在那儿，点下去却没反应」。
-    //   全屏模式（FLAG_FULLSCREEN）下 statusBars 高度归 0，这里自动退回只留 8dp，
-    //   不需要为两种模式分别写偏移量。
     Box(
         modifier = Modifier
-            .fillMaxSize()
-            .windowInsetsPadding(WindowInsets.statusBars)
-            .padding(top = 8.dp, start = 8.dp, end = 8.dp),
-        contentAlignment = Alignment.TopCenter
+            .then(
+                if (fullscreen) {
+                    Modifier
+                        .fillMaxSize()
+                        .padding(top = 4.dp, start = 4.dp, end = 4.dp)
+                } else {
+                    Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)
+                }
+            ),
+        contentAlignment = if (fullscreen) Alignment.TopEnd else Alignment.Center,
     ) {
-        // Button Group 药丸：黑 0.55 + `2xl`=28dp 圆角（规格 §1.2.5 / §1.3 / §1.6 Button Group）
-        Surface(
-            color = Color.Black.copy(alpha = 0.55f),
-            shape = Shape2xl,
-            tonalElevation = 2.dp
-        ) {
-            Row(
-                modifier = Modifier
-                    // 工具条图标还有 6 个 + 方向按钮，窄屏（竖屏手机）仍可能放不下：
-                    // 允许横向滚动，避免右侧的「退出」被挤出可点区域。
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 6.dp, vertical = 2.dp),
-                verticalAlignment = Alignment.CenterVertically
+        if (fullscreen) {
+            ToolbarIcon(
+                vector = AppIcon.Fullscreen,
+                description = TEXT_ACTION_COLLAPSE,
+                tint = Color.White,
+                rotation = 180f,
+                containerColor = Color.Black.copy(alpha = 0.55f),
+                onClick = onFullscreen,
+            )
+        } else {
+            Surface(
+                color = Color.Transparent,
+                shape = ShapeLg,
+                tonalElevation = 0.dp,
             ) {
-                ToolbarIcon(
-                    vector = AppIcon.VolumeUp,
-                    description = TEXT_ACTION_VOLUME_UP,
-                    onClick = onVolumeUp
-                )
-                // AppIcon 未提供 VolumeDown，这里复用 VolumeUp 图标并旋转 180° 表示「音量-」
-                ToolbarIcon(
-                    vector = AppIcon.VolumeUp,
-                    description = TEXT_ACTION_VOLUME_DOWN,
-                    rotation = 180f,
-                    onClick = onVolumeDown
-                )
-                ToolbarIcon(
-                    vector = AppIcon.Power,
-                    description = TEXT_ACTION_POWER,
-                    onClick = onPower
-                )
-                ToolbarIcon(
-                    vector = AppIcon.Rotate,
-                    description = TEXT_ACTION_ROTATE,
-                    onClick = onRotate
-                )
-                // 方向策略按钮：显示当前策略，点一次轮换
-                // 跟随 → 竖屏 → 横屏 → 跟随。默认「跟随」即按被控端尺寸自动改方向。
-                // 行为一字不改（仍然只是 cycleOrientationMode），只把视觉对齐 M3E：
-                // 胶囊形 ripple（ShapeFull）+ labelMedium 的 600 字重正字距（规格 §1.4）。
-                TextButton(onClick = onOrientation, shape = ShapeFull) {
-                    Text(
-                        text = orientationLabel,
-                        color = Color.White,
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold
+                Row(
+                    modifier = Modifier
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    ToolbarIcon(
+                        vector = AppIcon.VolumeUp,
+                        description = TEXT_ACTION_VOLUME_DOWN,
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        rotation = 180f,
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        onClick = onVolumeDown
+                    )
+                    ToolbarIcon(
+                        vector = AppIcon.VolumeUp,
+                        description = TEXT_ACTION_VOLUME_UP,
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        onClick = onVolumeUp
+                    )
+                    ToolbarIcon(
+                        vector = AppIcon.Power,
+                        description = TEXT_ACTION_POWER,
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        onClick = onPower
+                    )
+                    ToolbarIcon(
+                        vector = AppIcon.Rotate,
+                        description = TEXT_ACTION_ROTATE,
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        onClick = onRotate
+                    )
+                    TextButton(onClick = onOrientation, shape = ShapeFull) {
+                        Text(
+                            text = orientationLabel,
+                            color = MaterialTheme.colorScheme.primary,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    ToolbarIcon(
+                        vector = AppIcon.Fullscreen,
+                        description = TEXT_ACTION_FULLSCREEN,
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        onClick = onFullscreen
                     )
                 }
-                ToolbarDivider()
-                ToolbarIcon(
-                    vector = AppIcon.Fullscreen,
-                    description = TEXT_ACTION_FULLSCREEN,
-                    onClick = onFullscreen
-                )
-                ToolbarIcon(
-                    vector = AppIcon.Close,
-                    description = TEXT_ACTION_EXIT,
-                    tint = MaterialTheme.colorScheme.error,
-                    onClick = onExit
-                )
             }
         }
     }
 }
 
-/**
- * 底部安卓三键导航条（返回 / 主页 / 最近任务），**固定显示**。
- *
- * 放在底部而不是顶部：三键是被控端系统导航的高频操作，拇指自然落点在屏幕下缘；
- * 顶部留给「控制端自身」的开关（音量 / 电源 / 旋转 / 全屏 / 退出）。
- *
- * ⚠️ 必须是 [Modifier.fillMaxSize] 而不是 `fillMaxWidth`：
- * 本组件的父容器 `BoxWithConstraints` 的默认 `contentAlignment` 是 `Alignment.TopStart`，
- * 若只用 `fillMaxWidth`，这个 Box 的高度就只包住 Surface 那一层，于是：
- *   ① 它被父容器按 TopStart 摆在**顶部**（和顶部工具条叠在一起）；
- *   ② `Alignment.BottomCenter` 因为没有多余垂直空间而**完全失效**。
- * 撑满全高后，BottomCenter 才真正把 Surface 压到屏幕底边。
- * （原来的 `GestureHint` 也是靠 `fillMaxSize` 才贴在边角上的。）
- */
 @Composable
-private fun MirrorNavBar(
-    onBack: () -> Unit,
-    onHome: () -> Unit,
-    onRecents: () -> Unit
+private fun MirrorCommandBar(
+    fullscreen: Boolean,
+    inputText: String,
+    onTextChange: (String) -> Unit,
+    onWake: () -> Unit,
+    onSwipe: () -> Unit,
+    onSend: () -> Unit,
 ) {
-    Box(
-        modifier = Modifier
+    val modifier = if (fullscreen) {
+        Modifier
             .fillMaxSize()
-            // 同上：Android 15+ 强制 edge-to-edge，必须避开底部导航栏（手势条 / 三键条），
-            // 否则这三个键会被系统导航条压住、点不到。
             .windowInsetsPadding(WindowInsets.navigationBars)
-            .padding(start = 8.dp, end = 8.dp, bottom = 12.dp),
-        contentAlignment = Alignment.BottomCenter
+            .padding(start = 8.dp, end = 8.dp, bottom = 12.dp)
+    } else {
+        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)
+    }
+    Box(
+        modifier = modifier,
+        contentAlignment = if (fullscreen) Alignment.BottomCenter else Alignment.Center,
     ) {
-        // Button Group 药丸：黑 0.55 + `2xl`=28dp 圆角，键位容器 48dp / 图标 24dp、
-        // 三键间距 12dp（规格 §1.2.5 / §1.3 / §4.3.1 Z2）—— 均已是既有值，此处换用
-        // 统一令牌表达，不再手写魔数。
         Surface(
-            color = Color.Black.copy(alpha = 0.55f),
-            shape = Shape2xl,
-            tonalElevation = 2.dp
+            modifier = Modifier.fillMaxWidth(),
+            color = if (fullscreen) Color.Black.copy(alpha = 0.68f) else MaterialTheme.colorScheme.surface,
+            shape = if (fullscreen) Shape2xl else ShapeLg,
+            tonalElevation = if (fullscreen) 2.dp else 0.dp,
         ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                // 三键之间拉宽：挨太近容易误触「主页」和「最近任务」
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            Column(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                ToolbarIcon(
-                    vector = AppIcon.Back,
-                    description = TEXT_ACTION_BACK,
-                    size = NAV_KEY_SIZE_DP,
-                    onClick = onBack
-                )
-                ToolbarIcon(
-                    vector = AppIcon.NavHome,
-                    description = TEXT_ACTION_HOME,
-                    size = NAV_KEY_SIZE_DP,
-                    onClick = onHome
-                )
-                ToolbarIcon(
-                    vector = AppIcon.NavRecents,
-                    description = TEXT_ACTION_RECENT,
-                    size = NAV_KEY_SIZE_DP,
-                    onClick = onRecents
-                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    CommandButton("点亮屏幕", onWake, Modifier.weight(1f))
+                    CommandButton("上滑", onSwipe, Modifier.weight(1f))
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    OutlinedTextField(
+                        value = inputText,
+                        onValueChange = onTextChange,
+                        modifier = Modifier.weight(1f),
+                        singleLine = true,
+                        placeholder = { Text("输入文本") },
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                        keyboardActions = KeyboardActions(onSend = { onSend() }),
+                    )
+                    Button(
+                        onClick = onSend,
+                        enabled = inputText.isNotBlank(),
+                        modifier = Modifier.height(52.dp),
+                        shape = ShapeLg,
+                    ) {
+                        Text("发送")
+                    }
+                }
             }
+        }
+    }
+}
+
+@Composable
+private fun CommandButton(
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier.height(44.dp).clickable(onClick = onClick),
+        shape = ShapeLg,
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        contentColor = MaterialTheme.colorScheme.primary,
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Text(label, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
         }
     }
 }
@@ -725,9 +822,10 @@ private fun ToolbarIcon(
     tint: Color = Color.White,
     rotation: Float = 0f,
     size: Int = TOOLBAR_ICON_BOX_DP,
+    containerColor: Color? = null,
     onClick: () -> Unit
 ) {
-    IconButton(onClick = onClick, modifier = Modifier.size(size.dp)) {
+    val icon: @Composable () -> Unit = {
         Icon(
             imageVector = vector,
             contentDescription = description,
@@ -737,18 +835,19 @@ private fun ToolbarIcon(
                 .rotate(rotation)
         )
     }
-}
-
-@Composable
-private fun ToolbarDivider() {
-    Spacer(modifier = Modifier.width(2.dp))
-    Surface(
-        modifier = Modifier
-            .size(width = 1.dp, height = 18.dp),
-        color = Color.White.copy(alpha = 0.35f),
-        content = {}
-    )
-    Spacer(modifier = Modifier.width(2.dp))
+    if (containerColor == null) {
+        IconButton(onClick = onClick, modifier = Modifier.size(size.dp)) { icon() }
+    } else {
+        Surface(
+            onClick = onClick,
+            modifier = Modifier.size(size.dp),
+            shape = CircleShape,
+            color = containerColor,
+            contentColor = tint,
+        ) {
+            Box(contentAlignment = Alignment.Center) { icon() }
+        }
+    }
 }
 
 /**
@@ -804,6 +903,30 @@ private fun StatsOverlay(
             )
         }
     }
+}
+
+@Composable
+private fun StatsSummary(
+    streaming: MirrorState.Streaming,
+    audioActive: Boolean,
+    audioNote: String,
+    modifier: Modifier = Modifier,
+) {
+    val stats = buildString {
+        append("${streaming.fps} fps · ${bitrateText(streaming.kbps)} · ")
+        append("延迟 ${streaming.latencyMs} ms · 丢帧 ${streaming.dropped}")
+        if (audioActive) append(" · 音频开")
+        if (audioNote.isNotBlank()) append(" · ").append(audioNote)
+    }
+    Text(
+        text = stats,
+        modifier = modifier.fillMaxWidth(),
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        fontSize = 11.sp,
+        fontFamily = FontFamily.Monospace,
+        maxLines = 2,
+        overflow = TextOverflow.Ellipsis,
+    )
 }
 
 /**

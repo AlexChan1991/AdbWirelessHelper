@@ -21,11 +21,11 @@ object Radius {
     /** 条目卡、chip（选中/未选中）、预设 chip */
     val Lg = 16.dp
     /** 分组卡（SectionCard） */
-    val Xl = 20.dp
+    val Xl = 18.dp
     /** 悬浮顶栏/底栏药丸、对话框、滚动后的 Top App Bar */
-    val Xl2 = 28.dp
+    val Xl2 = 24.dp
     /** 底部 Sheet 顶部、Carousel 卡片 */
-    val Xl3 = 32.dp
+    val Xl3 = 28.dp
     /** 状态 chip、圆形头像 */
     val Full = 9999.dp
 }

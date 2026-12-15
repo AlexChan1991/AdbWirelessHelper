@@ -677,6 +677,18 @@ class MirrorViewModel(
         sendAsync(bytes)
     }
 
+    /** 使用 Android 唤醒键点亮屏幕，不会像电源键那样在屏幕已亮时将其熄灭。 */
+    fun wakeDisplay() {
+        val serial: String = boundSerial
+        if (serial.isBlank()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val result = deployer.adb.shell(serial, "input keyevent ${ControlProtocol.KEYCODE_WAKEUP}", timeoutMs = 5_000)
+            result.onFailure { error ->
+                Logx.w(TAG, "点亮屏幕失败：${error.message ?: error::class.java.simpleName}")
+            }
+        }
+    }
+
     /**
      * 电源键：**切换**远端亮屏 / 息屏。
      *

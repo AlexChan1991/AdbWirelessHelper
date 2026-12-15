@@ -55,10 +55,9 @@ fun AdbWifiNavHost(
 ) {
     val context = LocalContext.current
     val container = (context.applicationContext as AdbWifiApp).appContainer
-
     NavHost(
         navController = navController,
-        startDestination = Screen.DeviceList.route
+        startDestination = Screen.DeviceList.route,
     ) {
         composable(Screen.DeviceList.route) {
             val vm: DeviceListViewModel = viewModel(factory = AppViewModelFactory(container))
@@ -125,9 +124,7 @@ fun AdbWifiNavHost(
         }
 
         composable(Screen.Settings.route) {
-            SettingsScreen(
-                onBack = { navController.popBackStack() }
-            )
+            SettingsScreen(onBack = { navController.popBackStack() })
         }
     }
 }

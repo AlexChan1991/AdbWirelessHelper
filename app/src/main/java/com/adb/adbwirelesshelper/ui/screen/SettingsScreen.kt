@@ -59,6 +59,7 @@ import kotlinx.coroutines.launch
 
 /** ---------- 页面文案（集中在此，不新增 strings.xml 条目） ---------- */
 private const val TEXT_TITLE: String = "设置"
+private const val TEXT_BACK: String = "返回"
 private const val TEXT_GROUP_REFRESH: String = "设备刷新"
 private const val TEXT_POLL: String = "轮询间隔"
 // ⚠️ 这里是「暂停采集」而不是「降低频率」：DeviceDetailViewModel.pause() 是让轮询循环
@@ -263,8 +264,8 @@ private val AUDIO_SOURCE_OPTIONS: List<Pair<String, String>> = listOf(
  * - 各设置项补 Info 说明，各分组补脚注；
  * - 「危险命令二次确认」按 §4.5.1.1 方案 A 诚实呈现（开关保留 + 灰字脚注，不承诺它没做的行为）。
  *
- * 所有偏好最终落到 [AppSettings]（DataStore preferences）。本页的组合签名被导航层固定为
- * `(onBack)`，拿不到 ViewModel，所以直接经 [AdbWifiApp.appContainer] 取全局唯一的
+ * 所有偏好最终落到 [AppSettings]（DataStore preferences）。本页直接经
+ * [AdbWifiApp.appContainer] 取全局唯一的
  * [AppSettings] —— 与 `AppNavHost` 走的是**同一处入口**。
  *
  * ⚠️ 取不到时（理论上不会发生）本页降级为「只读展示」并给出提示，不崩溃。
@@ -300,16 +301,12 @@ fun SettingsScreen(onBack: () -> Unit) {
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(text = TEXT_TITLE) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(
-                            imageVector = AppIcon.Back,
-                            contentDescription = TEXT_TITLE,
-                            modifier = Modifier.size(20.dp)
-                        )
+                        Icon(imageVector = AppIcon.Back, contentDescription = TEXT_BACK)
                     }
-                }
+                },
+                title = { Text(text = TEXT_TITLE) },
             )
         }
     ) { innerPadding ->
