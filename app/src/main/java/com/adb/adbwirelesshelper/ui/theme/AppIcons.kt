@@ -267,6 +267,26 @@ object AppIcon {
     // 描边风格、线宽 2f 与本项目其余图标保持一致。
     // ------------------------------------------------------------------
 
+    /** 导航「返回」键：左向空心三角。 */
+    val NavBack: ImageVector = ImageVector.Builder(
+        name = "NavBack",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).path(
+        fill = null,
+        stroke = SolidColor(Color.Black),
+        strokeLineWidth = 2f,
+        strokeLineCap = StrokeCap.Round,
+        strokeLineJoin = StrokeJoin.Round
+    ) {
+        moveTo(6f, 12f)
+        lineTo(18f, 5f)
+        lineTo(18f, 19f)
+        close()
+    }.build()
+
     /**
      * 导航「主页」键：**空心圆**（AOSP 里是一个圆环，不是房子）。
      * 圆心 (12,12)、半径 7，描边 2 → 视觉直径约 16dp。

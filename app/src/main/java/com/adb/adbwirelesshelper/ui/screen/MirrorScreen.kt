@@ -100,6 +100,9 @@ private const val TEXT_ACTION_POWER: String = "电源"
 private const val TEXT_ACTION_ROTATE: String = "旋转"
 private const val TEXT_ACTION_FULLSCREEN: String = "全屏"
 private const val TEXT_ACTION_COLLAPSE: String = "收缩全屏"
+private const val TEXT_NAV_BACK: String = "返回"
+private const val TEXT_NAV_HOME: String = "主页"
+private const val TEXT_NAV_RECENTS: String = "最近任务"
 /** 方向策略按钮上的短标签：跟随被控端 / 锁竖屏 / 锁横屏 */
 private const val TEXT_ORIENT_FOLLOW: String = "跟随"
 private const val TEXT_ORIENT_PORTRAIT: String = "竖屏"
@@ -139,8 +142,8 @@ private const val FIRST_FRAME_SCALE_START: Float = 0.9f
 /**
  * 投屏控制页（对应原型图 ④）。
  *
- * 常规布局包含标题栏、圆角镜像画面、操作按钮、镜像控制区和实时统计。
- * 全屏只保留收缩按钮，并给镜像画面留出黑色边框，避免误触到被控设备边缘区域。
+ * 常规与全屏布局都将安卓三键放在镜像画面下方，不覆盖设备内容。
+ * 全屏另保留收缩按钮，并给镜像画面留出黑色边框，避免误触到被控设备边缘区域。
  * 返回键两段式：先退出全屏，再二次确认退出。
  *
  * @param vm     由 AppViewModelFactory 注入的投屏 ViewModel
@@ -277,7 +280,7 @@ fun MirrorScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .then(if (fullscreen) Modifier else Modifier.windowInsetsPadding(WindowInsets.statusBars))
-                .then(if (fullscreen) Modifier else Modifier.windowInsetsPadding(WindowInsets.navigationBars))
+                .windowInsetsPadding(WindowInsets.navigationBars)
         ) {
             if (!fullscreen) {
                 MirrorHeader(
@@ -502,22 +505,6 @@ fun MirrorScreen(
                 }
         )
 
-        if (fullscreen) {
-            MirrorToolbar(
-                fullscreen = true,
-                orientationLabel = orientationLabel(orientationMode),
-                onOrientation = { vm.cycleOrientationMode() },
-                onVolumeUp = { vm.injectKeyTap(ControlProtocol.KEYCODE_VOLUME_UP) },
-                onVolumeDown = { vm.injectKeyTap(ControlProtocol.KEYCODE_VOLUME_DOWN) },
-                onPower = { vm.toggleDisplayPower() },
-                onRotate = { vm.rotateDevice() },
-                onFullscreen = {
-                    fullscreen = false
-                    setFullscreen(activity, false)
-                },
-            )
-        }
-
         // ---- 状态提示层 ----
         when (state) {
             MirrorState.Idle -> Unit
@@ -548,6 +535,13 @@ fun MirrorScreen(
         }
 
         }
+
+        MirrorNavigationBar(
+            fullscreen = fullscreen,
+            onBack = { vm.injectKeyTap(ControlProtocol.KEYCODE_BACK) },
+            onHome = { vm.injectKeyTap(ControlProtocol.KEYCODE_HOME) },
+            onRecents = { vm.injectKeyTap(ControlProtocol.KEYCODE_APP_SWITCH) },
+        )
 
         if (!fullscreen) {
             MirrorToolbar(
@@ -599,11 +593,72 @@ fun MirrorScreen(
             )
         }
         }
+
+        if (fullscreen) {
+            MirrorToolbar(
+                fullscreen = true,
+                orientationLabel = orientationLabel(orientationMode),
+                onOrientation = { vm.cycleOrientationMode() },
+                onVolumeUp = { vm.injectKeyTap(ControlProtocol.KEYCODE_VOLUME_UP) },
+                onVolumeDown = { vm.injectKeyTap(ControlProtocol.KEYCODE_VOLUME_DOWN) },
+                onPower = { vm.toggleDisplayPower() },
+                onRotate = { vm.rotateDevice() },
+                onFullscreen = {
+                    fullscreen = false
+                    setFullscreen(activity, false)
+                },
+            )
+        }
     }
 
     DisposableEffect(fullscreen) {
         setFullscreen(activity, fullscreen)
         onDispose { setFullscreen(activity, false) }
+    }
+}
+
+@Composable
+private fun MirrorNavigationBar(
+    fullscreen: Boolean,
+    onBack: () -> Unit,
+    onHome: () -> Unit,
+    onRecents: () -> Unit,
+) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 4.dp),
+        color = if (fullscreen) Color.Black else MaterialTheme.colorScheme.surface,
+        shape = if (fullscreen) Shape2xl else ShapeLg,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            NavigationKeyButton(AppIcon.NavBack, TEXT_NAV_BACK, fullscreen, onBack)
+            NavigationKeyButton(AppIcon.NavHome, TEXT_NAV_HOME, fullscreen, onHome)
+            NavigationKeyButton(AppIcon.NavRecents, TEXT_NAV_RECENTS, fullscreen, onRecents)
+        }
+    }
+}
+
+@Composable
+private fun NavigationKeyButton(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    description: String,
+    fullscreen: Boolean,
+    onClick: () -> Unit,
+) {
+    IconButton(onClick = onClick, modifier = Modifier.size(48.dp)) {
+        Icon(
+            imageVector = icon,
+            contentDescription = description,
+            modifier = Modifier.size(24.dp),
+            tint = if (fullscreen) Color.White else MaterialTheme.colorScheme.onSurface,
+        )
     }
 }
 

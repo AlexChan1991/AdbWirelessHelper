@@ -287,13 +287,6 @@ class MirrorViewModel(
     private var intentionalStop: Boolean = false
 
     /**
-     * 本界面上一次发出的屏幕状态。见 [toggleDisplayPower] 为何不用真实状态。
-     * 只在主线程（按钮回调）读写，加 @Volatile 仅为跨协程读取时可见。
-     */
-    @Volatile
-    private var remoteScreenOn: Boolean = true
-
-    /**
      * 设置项「自动重连」的快照。在 [start] 的会话协程开头读一次 ——
      * 断流后要不要重连得立刻能判断，不能在崩溃路径上再去读 DataStore。
      */
@@ -665,18 +658,6 @@ class MirrorViewModel(
         sendAsync(bytes)
     }
 
-    /**
-     * 远端屏幕开关：true = 正常亮屏，false = 息屏。
-     *
-     * 走 scrcpy 的 `SET_DISPLAY_POWER` 控制消息而不是注入 POWER 键事件 ——
-     * 注入按键在多数 ROM 上会被系统吞掉（那是系统级按键，普通 inject 无效果），
-     * 表现出来就是「点了电源键没反应」。
-     */
-    fun setDisplayPower(on: Boolean) {
-        val bytes: ByteArray = ControlProtocol.setDisplayPower(on)
-        sendAsync(bytes)
-    }
-
     /** 使用 Android 唤醒键点亮屏幕，不会像电源键那样在屏幕已亮时将其熄灭。 */
     fun wakeDisplay() {
         val serial: String = boundSerial
@@ -689,17 +670,22 @@ class MirrorViewModel(
         }
     }
 
-    /**
-     * 电源键：**切换**远端亮屏 / 息屏。
-     *
-     * 用本地记录的 [remoteScreenOn] 做翻转。它无法反映「被控端自己按电源键」的情况，
-     * 所以以首次连接默认为亮屏、之后按本界面的操作翻转为准 —— 比读不到真实状态时
-     * 一律发 true（点了没反应）更符合直觉。
-     */
+    /** 通过设备端 Power 键事件切换屏幕状态，始终使用系统当前真实状态。 */
     fun toggleDisplayPower() {
-        remoteScreenOn = !remoteScreenOn
-        Logx.i(TAG, "切换远端屏幕: ${if (remoteScreenOn) "亮屏" else "息屏"}")
-        setDisplayPower(remoteScreenOn)
+        val serial: String = boundSerial
+        if (serial.isBlank()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val result = deployer.adb.shell(
+                serial,
+                "input keyevent ${ControlProtocol.KEYCODE_POWER}",
+                timeoutMs = 5_000,
+            )
+            result.onSuccess {
+                Logx.i(TAG, "已发送设备电源键事件")
+            }.onFailure { error ->
+                Logx.w(TAG, "电源键操作失败：${error.message ?: error::class.java.simpleName}")
+            }
+        }
     }
 
     /** 旋转远端设备。 */
